@@ -55,14 +55,15 @@ function step(dt) {
   let a = s.parts;
   for (let q of s.queue)
     if (q.t <= time) {
-      let r = [15, 19, 20][q.j];
+      let r = [15, 19, 20, 20][q.j];
       a.push({
-        x: (q.j ? 195 : 109) + random() * 24 - 12,
+        x:
+          (q.j === 3 ? 195 + q.lane * 34 : q.j ? 195 : 109) + random() * 16 - 8,
         y: low.matches ? 490 : 198,
         r,
         j: q.j,
         name: q.name,
-        u: random() * 180 - 55,
+        u: q.j === 3 ? q.lane * 112 : random() * 180 - 55,
         v: 50,
         a: 0,
       });
@@ -77,7 +78,9 @@ function step(dt) {
   }
   if (s.sleep) return;
   for (let b of a) {
-    let buoy = b.j === 2 && b.y > 606 - s.level + tilt * (b.x - 195) * 0.42;
+    let surface = 606 - s.level + tilt * (b.x - 195) * 0.42;
+    let buoy = (b.j === 2 || b.j === 3) && b.y > surface + (b.j === 3 ? 38 : 0);
+    if (b.j === 3 && b.y >= surface) b.u *= 0.968;
     b.v += dt * (buoy ? -1550 : 1550);
     if (buoy) b.v *= 0.89;
     b.x += b.u * dt;
@@ -153,8 +156,9 @@ function tint(n, f, x, y, w, h, a = 0) {
     for (let i = 0; i < p.length; i += 4) {
       if (
         !p[i + 3] ||
-        (n === "iced" && p[i + 2] < p[i + 1] * 0.88) ||
-        (n === "iced" && i / (4 * z.width) > z.height * 0.53)
+        (["iced", "slice"].includes(n) &&
+          p[i + 2] < p[i + 1] * 0.86 &&
+          p[i + 1] > p[i] * 0.56)
       )
         continue;
       let lum = (p[i] * 0.3 + p[i + 1] * 0.55 + p[i + 2] * 0.15) / 255;
@@ -278,10 +282,28 @@ function wallAt(y) {
       : 137 - 47 * f;
 }
 function cup() {
+  if (s.cutting && !low.matches && time - s.cutAt < 530) {
+    let f = elapsed(s.cutAt, 530);
+    g.save();
+    const x = 195;
+    if (f < 0.57) fit(s.cutting, x, 194, 81);
+    else
+      for (let i of [-1, 1])
+        fit(
+          fruitCuts[s.cutting],
+          x + i * 49 * (f - 0.5),
+          194 + 61 * (f - 0.56),
+          44,
+          47,
+          i * f,
+        );
+    fit("knife", x + 35, 110 + sin(f * pi) * 65, 94, 109, -0.35);
+    g.restore();
+  }
   let color = colors[s.flavor],
     sip = stage === "drink",
     d = tilt * 0.38;
-  if (sip && !prefs.motion && time - s.bite < 500)
+  if (sip && !drinking && time - s.bite < 500)
     d += 0.18 * sin(((time - s.bite) / 500) * pi);
   oval(195, 619, 113, 18, "#a452344f");
   g.save();
@@ -367,10 +389,15 @@ function cup() {
           (b.j === 1
             ? 0.11 * sin(b.x + time / 70) * min(1, Math.abs(b.v) / 110)
             : 0));
-    if (["black", "goldBoba", "rainbowBoba"].includes(n))
+    if (b.j === 3) fit(n, b.x, b.y, w * 1.12, h * 1.12, b.a);
+    else if (["black", "goldBoba", "rainbowBoba"].includes(n))
       tint(
         "pearl",
-        n === "black" ? 4 : n === "goldBoba" ? 5 : Math.floor(b.x + b.y) % 10,
+        n === "black"
+          ? 4
+          : n === "goldBoba"
+            ? 5
+            : (b.shade ??= Math.floor(Math.random() * 10)),
         b.x,
         b.y,
         w,
@@ -425,6 +452,13 @@ function cup() {
     if (s.tools.includes("spoon") && stage === "stir")
       fit("spoon", 136, 237, 105, 280);
     if (s.tools.includes("cream")) pic("cream", 195, 230, 192, 120);
+    if (s.tools.includes("jam"))
+      path("M130 219q30 13 53 -1t65 0", "#ee215e", 8);
+    if (s.tools.includes("cookie")) fit("cookie", 144, 234, 72);
+    if (s.tools.includes("marsh"))
+      for (let j = 0; j < 3; j++) fit("marsh", 155 + j * 37, 235, 39);
+    if (s.tools.includes("pearl"))
+      for (let j = 0; j < 4; j++) fit("pearl", 125 + j * 36, 259, 31);
     if (sip || s.tools.includes("lid")) {
       path("M" + (195 - l) + " 252Q195 66 " + (195 + l) + " 252Z", "#fff4");
       path("M" + (195 - l) + " 252Q195 66 " + (195 + l) + " 252", "#fffe", 4);
@@ -536,7 +570,8 @@ function decor(p) {
   }
   oval(x, y + 5, w * 0.41, w * 0.13, "#78241145");
   let Y = y - (k === 1 ? 0 : w * 0.39) - (1 - f * f) * 159;
-  if (n === "cream" && p.tip > 1)
+  if (n === "shred") fit("shred", x, Y, 72, 58);
+  else if (n === "cream" && p.tip > 1)
     tint("cream", colorMap[p.color] ?? 6, x, Y, w, w);
   else
     pic(n, x, Y, w, w * (k === 1 ? 0.78 : 1), k === 1 ? (p.a - 3) * 0.21 : 0);
@@ -793,8 +828,36 @@ function baking() {
       grad(0, 307, 0, 323, "#f7f7fc", "#9d8377", "#efdbcb"),
     );
   }
-  if (freeze && !door) rect(93, 306, 204, 184, 20, "#b1ecff");
-  if (door) {
+  if (freeze) {
+    rect(
+      80,
+      296,
+      230,
+      196,
+      27,
+      grad(0, 296, 0, 492, "#b52753", "#ff98ae", "#ffdfec"),
+    );
+    rect(
+      85,
+      301,
+      220,
+      186,
+      23,
+      grad(0, 301, 0, 487, "#ecffff", "#72badf", "#fff"),
+    );
+    rect(
+      93,
+      309,
+      204,
+      170,
+      18,
+      grad(0, 309, 0, 479, "#24598b", "#5ebee1", "#e1fbff"),
+    );
+    rect(104, 329, 182, 126, 12, grad(0, 329, 0, 455, "#317db4", "#98e6fc"));
+    rect(148, 316, 94, 7, 4, "#efffff");
+    rect(94, 453, 202, 12, 6, grad(0, 453, 0, 465, "#fff", "#73c9ec"));
+  }
+  if (door && !freeze) {
     rect(
       40,
       323,
@@ -818,14 +881,37 @@ function baking() {
     g.scale(0.6, 0.47);
     g.translate(-195, -440);
     if (k === 1) pizza();
-    else if (freeze) fit("pop", 195, 440, 215, 284, 1.55);
-    else {
+    else if (freeze) {
+      g.translate(195, 440);
+      g.rotate(Math.PI / 2);
+      g.scale(0.78, 0.78);
+      g.translate(-195, -425);
+      iceCream();
+    } else {
       pic("pan", 195, 440, 344, 171);
       if (f > 0) pic("sponge", 195, 425 - 40 * f, 303, 90 + 45 * f);
     }
     g.restore();
   }
-  if (door)
+  if (door && freeze)
+    rect(
+      86,
+      302,
+      218,
+      184,
+      22,
+      grad(
+        86,
+        302,
+        304,
+        486,
+        "#efffffab",
+        "#b5e9ff22",
+        "#eaffff88",
+        "#bde3ff22",
+      ),
+    );
+  if (door && !freeze)
     rect(
       42,
       320,
@@ -848,7 +934,14 @@ function baking() {
       g.translate(-195, -440);
       pizza();
       g.restore();
-    } else fit(freeze ? "pop" : n === 6 ? "sponge" : "pan", 195, Y, 311, 166);
+    } else if (freeze) {
+      g.save();
+      g.translate(195, Y);
+      g.scale(0.44, 0.44);
+      g.translate(-195, -425);
+      iceCream();
+      g.restore();
+    } else fit(n === 6 ? "sponge" : "pan", 195, Y, 311, 166);
   }
   if (n === 1 || n === 5 || n === 6) {
     g.save();
@@ -864,7 +957,7 @@ function baking() {
   if (n === 3) fit("paw", 232, 291, 67);
   if (n === 4 && freeze)
     for (let j = 0; j < 30; j++) {
-      let x = 61 + ((51 * j) % 271),
+      let x = 98 + ((51 * j) % 194),
         y = 338 + ((j * 27 + time / 44) % 121);
       oval(x, y, 3, 3, "#fff9");
     }
@@ -945,7 +1038,7 @@ function prep() {
 function cake() {
   let f = elapsed(s.changed || -2000, 550),
     n = s.bites || 0,
-    cut = (stage === "cut" && s.cuts) || n;
+    cut = (stage === "cut" && s.cuts) || stage === "eat" || n;
   pic("plate", 195, 562, 390, 175);
   if (n >= 3) return;
   g.save();
@@ -972,8 +1065,9 @@ function cake() {
       pic("sponge", 195, y, 350, 123);
       if (s.tools.includes("cream") || i < L - 1)
         oval(195, y - 31, 166, 39, "#fff3ce");
-      if (s.tools.includes("berry"))
-        for (let j = 0; j < 7; j++) fit("berry", 70 + j * 42, y - 45, 50);
+      let filling = s.tools.find((x) => x !== "cream");
+      if (filling)
+        for (let j = 0; j < 7; j++) fit(filling, 70 + j * 42, y - 45, 50);
     }
   } else {
     if (s.layers === 3) pic("sponge", 195, 520, 347, 121);
@@ -997,7 +1091,18 @@ function cake() {
   g.restore();
   if ((cut && !n) || (stage === "eat" && !n)) {
     let u = stage === "eat" ? 1 : elapsed(s.changed, 780);
-    fit("slice", 232 + 43 * u, 435 + 70 * u, 192 + u * 12, 228, 0.1 * u);
+    if (s.icing === "berry")
+      fit("slice", 232 + 43 * u, 435 + 70 * u, 192 + u * 12, 228, 0.1 * u);
+    else
+      tint(
+        "slice",
+        colorMap[s.icing] ?? 6,
+        232 + 43 * u,
+        435 + 70 * u,
+        192 + u * 12,
+        207,
+        0.1 * u,
+      );
   }
   if (stage === "icing" && time - s.changed < 850) {
     let t = elapsed(s.changed, 850);
@@ -1055,11 +1160,17 @@ function iceCream() {
     return;
   }
   if (machine) pic("machine", 195, 260, 360, 410);
-  else mimi("cat", 84, 189, 133);
+  else if (stage !== "freeze") mimi("cat", 84, 189, 133);
   g.save();
   if (bite) {
     g.beginPath();
-    g.rect(0, 188 + bite * 144, 390, 500);
+    const start =
+      s.r === 2
+        ? 240
+        : s.r === 0
+          ? 451 - 94 - min(7, s.scoops.length) * 22
+          : 338 - (s.scoops.length - 1) * (s.vessel === "glass" ? 34 : 46);
+    g.rect(0, start + ((636 - start) * bite) / 3, 390, 600);
     g.clip();
   }
   if (s.r === 2) {
@@ -1070,12 +1181,7 @@ function iceCream() {
       rect(85, 207, 220, 357, 53, "#ffffff86");
       s.scoops.forEach((p, i) => {
         rect(93, 503 - i * 55, 204, 56, 17, colors[p.f]);
-        fit(
-          ["gold", "berry", "blue"][i % 3],
-          194 + 60 * sin(i),
-          518 - i * 56,
-          43,
-        );
+        fit(p.name || "cutBerry", 194 + 60 * sin(i), 518 - i * 56, 43);
       });
       if (s.stick) rect(180, 380, 30, 240, 12, "#e8ac69");
     } else if (stage === "vessel") fit("pop", 195, 415, 270, 411);
@@ -1089,7 +1195,7 @@ function iceCream() {
       for (let [i, v] of s.scoops.entries()) {
         rect(91, 515 - h * (i + 1), 208, h + 1, 0, colors[v.f]);
         fit(
-          v.f === 5 ? "gold" : v.f === 7 ? "blue" : "berry",
+          v.name || "cutBerry",
           189 + sin(i * 3) * 44,
           515 - h * (i + 0.5),
           min(h, 88),
@@ -1110,6 +1216,7 @@ function iceCream() {
       g.restore();
     }
     g.restore();
+    if (stage === "finish" || stage === "eat") s.parts.forEach(decor);
     g.restore();
     return;
   }
@@ -1312,7 +1419,7 @@ function draw() {
       }
       g.globalAlpha = 1;
     }
-    if (stage === "cut") {
+    if (stage === "cut" && !s.advance) {
       let p = hold?.drag
         ? hold.p
         : [279, 327 + 70 * (1 - elapsed(s.changed || -1000, 490))];

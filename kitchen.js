@@ -19,15 +19,22 @@ function frame(now) {
   if (
     hold &&
     time >= hold.next &&
-    ["pour", "dispense", "drink", "toppings"].includes(stage)
+    ["pour", "dispense", "drink", "eat", "toppings"].includes(stage)
   ) {
     let n = hold.n;
     hold.next = time + (n === "tea" ? 790 : stage === "drink" ? 850 : 455);
     if (stage === "toppings" && n === "shred") {
       action(n, hold.drag ? hold.p : null);
       hold.fired = true;
-    } else if (stage !== "toppings" && (stage !== "drink" || n === "Taste"))
-      action(n, hold.p);
+    } else if (stage !== "toppings") {
+      if (stage === "eat" || stage === "drink") {
+        if (!s.lift && !s.endAt && s.busy <= time) {
+          hold.fired = true;
+          hold.next = time + (k === 1 ? 980 : 700);
+          action(n, n === "surface" ? hold.p : null, hold.drag);
+        }
+      } else action(n, hold.p);
+    }
   }
   if (!k && stage !== "done") {
     tilt = clamp(
@@ -40,8 +47,11 @@ function frame(now) {
       s.sleep = false;
       s.active = time;
     }
-    if (stage === "drink" && drinking && time - lastSip > 960 && !s.endAt)
-      bite(false);
+    if (stage === "drink") {
+      if (tippingSince != null && time - tippingSince > 190) drinking = true;
+      if (drinking && time - lastSip > 790 && !s.endAt && time >= s.busy)
+        bite(false);
+    }
     acc += dt;
     while (acc >= 10) {
       step(0.01);
@@ -49,11 +59,22 @@ function frame(now) {
     }
     s.pours = s.pours.filter((t) => time - t < 800);
   }
+  if (
+    s.easy &&
+    s.steps === 2 &&
+    time >= s.cooking &&
+    ["oven", "freeze"].includes(stage)
+  )
+    s.steps = 4;
   if (s.steps === 4 && (stage === "oven" || stage === "freeze")) {
-    s.progress = elapsed(s.cooking, 5450);
+    s.progress = elapsed(s.cooking, s.easy ? 2200 : 5450);
     if (time >= s.busy) {
       s.progress = 1;
       s.steps = 5;
+      if (s.easy) {
+        s.advance = true;
+        s.busy = time + 540;
+      }
       controls();
       sound(2);
       vibe();
@@ -65,15 +86,29 @@ function frame(now) {
     s.lift = null;
     bite(feed);
   }
+  if (s.pending && !s.lift && time >= s.busy && !s.endAt) {
+    let { n, p, drag } = s.pending;
+    s.pending = null;
+    action(n, p, drag);
+  }
   breath(dt);
   let age = time - idle;
-  if (age > 4000 && !low.matches) {
-    let b = app.querySelector(".dock button");
-    if (age < 5000) b?.classList.add("hint");
-    if (age > 7000 && age < 7400)
-      app.querySelector(".surface")?.classList.add("hint");
-    if (age > 10000 && !app.querySelector(".demo"))
-      el("img", "demo").src = art("paw").src;
+  if (
+    age > 3200 &&
+    !hold &&
+    !s.advance &&
+    !s.endAt &&
+    !app.querySelector(".hint")
+  ) {
+    // One hint on the actual control instead of a floating paw over the food.
+    let target = app.querySelector(".primary");
+    if (!s.touches && stage === "pour")
+      target = app.querySelector('[aria-label="Pearls"]');
+    else if (!s.touches && app.querySelector(".tray button"))
+      target = app.querySelector(".tray button");
+    if (stage === "pour" && s.parts.length && !s.level)
+      target = app.querySelector('[aria-label="Tea"]');
+    (target || app.querySelector(".dock button"))?.classList.add("hint");
   }
   if (low.matches && now - loopTime < 50) return;
   loopTime = now;

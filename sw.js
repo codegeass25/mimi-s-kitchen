@@ -1,4 +1,14 @@
 const files = [
+  "./assets/cutBanana.webp",
+  "./assets/cutBerry.webp",
+  "./assets/cutBlue.webp",
+  "./assets/cutCherry.webp",
+  "./assets/cutKiwi.webp",
+  "./assets/cutMango.webp",
+  "./assets/cutMelon.webp",
+  "./assets/cutOrange.webp",
+  "./assets/cutPine.webp",
+
   "./",
   "./index.html",
   "./game.js",
@@ -152,12 +162,21 @@ const files = [
   "./assets/white.webp",
   "./assets/wow.webp",
 ];
-const version = "mimis-kitchen-v2.0.0";
+const version = "mimis-kitchen-v2.1.0";
 self.oninstall = (e) =>
   e.waitUntil(
     caches
       .open(version)
-      .then((c) => c.addAll(files))
+      .then((c) =>
+        c.addAll(
+          files.map(
+            (path) =>
+              new Request(new URL(path, self.location.href), {
+                cache: "reload",
+              }),
+          ),
+        ),
+      )
       .then(() => self.skipWaiting()),
   );
 self.onactivate = (e) =>

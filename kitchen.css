@@ -510,3 +510,77 @@ button[aria-pressed="true"] {
     height: max(56px, 19cqh);
   }
 }
+
+.dock.easy:not(:has(.tray)) .bubble {
+  width: clamp(72px, 27cqw, 13cqh);
+  height: clamp(72px, 27cqw, 13cqh);
+}
+.hint {
+  outline: 4px solid white;
+  outline-offset: 1px;
+}
+@media (orientation: landscape) {
+  .dock.easy:not(:has(.tray)) .bubble {
+    width: 22cqh;
+    height: 22cqh;
+    min-height: 56px;
+  }
+}
+@media (orientation: portrait) {
+  .tray .bubble {
+    height: 21.8cqw;
+  }
+}
+
+.recipe {
+  position: absolute;
+  z-index: 5;
+  left: 50%;
+  transform: translateX(-50%);
+  top: 1.5%;
+  width: clamp(56px, 15cqw, 80px);
+  --c: #fff8dd;
+  --b: #ffce92;
+}
+.recipe:active {
+  transform: translateX(-50%) scale(0.92);
+}
+.pages.more {
+  justify-content: flex-end;
+}
+@media (orientation: landscape) {
+  .recipe {
+    left: 2%;
+    top: 47%;
+    transform: none;
+    width: max(56px, 16cqh);
+  }
+  .recipe:active {
+    transform: scale(0.92);
+  }
+  .pages.more {
+    bottom: 2%;
+    top: auto;
+  }
+}
+
+.bubble[data-state="live"]::after,
+.bubble[data-state="waiting"]::after {
+  content: "";
+  position: absolute;
+  right: 4%;
+  top: 1%;
+  width: 19%;
+  height: 19%;
+  border-radius: 50%;
+  background: #66c91d;
+  box-shadow: 0 0 0 3px #fff;
+}
+.bubble[data-state="waiting"]::after {
+  background: #ed8f36;
+}
+.bubble[data-state="live"][aria-label="Blow"] {
+  box-shadow:
+    0 0 0 calc(3px + 9px * var(--wind, 0)) #acff67,
+    inset 0 3px 5px white;
+}

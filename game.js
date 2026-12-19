@@ -54,16 +54,39 @@ try {
   muted = localStorage.quiet === "1";
 } catch {}
 // Keep one looping source across station changes. Quiet mode covers both channels.
-let musicOn = !muted,
+let musicOn = true,
   theme,
   musicGain,
   loading;
 try {
   musicOn = localStorage.music !== "0";
 } catch {}
+const AudioEngine = window.AudioContext || window.webkitAudioContext;
+let mixBus;
+function audioReady() {
+  if (!AudioEngine || document.hidden) return false;
+  if (!audio || audio.state === "closed") {
+    try {
+      if (navigator.audioSession) navigator.audioSession.type = "playback";
+    } catch {}
+    try {
+      audio = new AudioEngine();
+      mixBus = audio.createGain();
+      mixBus.connect(audio.destination);
+      theme = musicGain = loading = null;
+      voices = 0;
+    } catch {
+      return false;
+    }
+  }
+  mixBus.gain.value = muted || mic ? 0 : 1;
+  if (audio.state !== "running") audio.resume().catch(() => {});
+  return true;
+}
 function syncTheme() {
   if (!audio || document.hidden) return;
-  if (!muted && audio.state !== "running") audio.resume().catch(() => {});
+  if (mixBus) mixBus.gain.value = muted || mic ? 0 : 1;
+  if (!muted && audio.state === "suspended") audio.resume().catch(() => {});
   if (musicGain) {
     musicGain.gain.setTargetAtTime(
       musicOn && !muted && !mic ? prefs.music : 0,
@@ -72,16 +95,18 @@ function syncTheme() {
     );
   }
   if (theme || loading || muted || !musicOn) return;
+  let engine = audio;
   loading = fetch("assets/mimi.wav")
     .then((r) => {
       if (!r.ok) throw Error();
       return r.arrayBuffer();
     })
-    .then((data) => audio.decodeAudioData(data))
+    .then((data) => engine.decodeAudioData(data))
     .then((buffer) => {
+      if (engine !== audio) return;
       musicGain = audio.createGain();
       musicGain.gain.value = 0;
-      musicGain.connect(audio.destination);
+      musicGain.connect(mixBus);
       theme = audio.createBufferSource();
       theme.buffer = buffer;
       theme.loop = true;
@@ -94,16 +119,28 @@ function syncTheme() {
     });
 }
 function unlockMusic() {
-  if (!window.AudioContext || muted || document.hidden) return;
-  audio ??= new AudioContext();
+  if (muted || !audioReady()) return;
   syncTheme();
 }
-document.addEventListener("click", unlockMusic);
+// Resume inside an actual mobile activation, including pointer-only controls.
+for (const event of ["touchend", "pointerup", "click"])
+  document.addEventListener(event, unlockMusic, {
+    capture: true,
+    passive: true,
+  });
+for (const event of ["pageshow", "focus"])
+  window.addEventListener(event, () => {
+    if (audio && !muted && !document.hidden) unlockMusic();
+  });
+window.addEventListener("pagehide", () => {
+  resetSensors();
+  release();
+  audio?.suspend().catch(() => {});
+});
+
 document.addEventListener("keydown", unlockMusic);
 function sound(kind = 0) {
-  if (muted || voices >= 4 || !window.AudioContext) return;
-  audio ??= new AudioContext();
-  audio.resume();
+  if (muted || mic || !prefs.volume || voices >= 6 || !audioReady()) return;
   let a = audio,
     t = a.currentTime,
     d = [0.15, 0.72, 0.55, 0.21, 0.35][kind],
@@ -124,14 +161,15 @@ function sound(kind = 0) {
     src.buffer = buffer;
     src.connect(v);
     src.start();
-    v.gain.value = 0.22 * prefs.volume;
+    v.gain.value = 0.36 * prefs.volume;
     o.disconnect();
   } else {
     o.connect(v);
     v.gain.value = 0.08 * prefs.volume;
   }
-  if (v.gain.value > 0) v.gain.exponentialRampToValueAtTime(0.0001, t + d);
-  v.connect(a.destination);
+  v.gain.setValueAtTime(v.gain.value, t);
+  v.gain.exponentialRampToValueAtTime(0.0001, t + d);
+  v.connect(mixBus);
   voices++;
   o.onended = () => {
     voices--;
@@ -356,13 +394,110 @@ const menus = {
   party: list("balloons hat gift party cake star"),
   album: list("heart star bow"),
 };
+// Recipes control both the picture tray and the food it produces.
+const fruitCuts = {
+  berry: "cutBerry",
+  gold: "cutMango",
+  blue: "cutBlue",
+  banana: "cutBanana",
+  melon: "cutMelon",
+  pineapple: "cutPine",
+  cutOrange: "cutOrange",
+  cutKiwi: "cutKiwi",
+  cherry: "cutCherry",
+};
+const teaMenus = [
+  ["black jelly ice", "caramelSauce cream striped"],
+  ["berry pearl ice", "jam cream heart"],
+  ["jelly black ice", "cream marsh clear"],
+  ["black jelly ice", "cream star curly"],
+  ["bar black ice", "syrup cream cookie"],
+  ["gold goldBoba ice", "cream star clear"],
+  ["cookie black ice", "cream syrup bar"],
+  ["blue pearl ice", "cream star clear"],
+  ["melon jelly ice", "heart clear pearl"],
+  ["banana goldBoba ice", "cream caramelSauce striped"],
+  ["rainbowBoba heartJelly star", "rainbow cream heart"],
+];
+const pizzaMenus = [
+  "pepperoni basil shred",
+  "ham pineapple shred",
+  "mushroom basil shred",
+  "pepper tomato olive onion corn basil",
+  "pepperoni basil shred",
+  "olive tomato mushroom",
+  "shred cheddar parmesan",
+  "ham sausage pepperoni bacon",
+  "bacon shred tomato",
+  "shrimp basil tomato",
+  "chicken onion shred",
+];
+const cakeMenus = [
+  "berry cream sprinkles",
+  "bar cookie syrup cream",
+  "sprinkles cream star heart",
+  "blue cream macaron",
+  "star sprinkles cream heart",
+  "heart cream bow",
+  "cream swirl sprinkles",
+  "gold cream cherry",
+  "berry cream heart",
+  "cookie cream bar",
+  "crown cream star heart",
+];
+const iceMenus = [
+  "sprinkles syrup cherry jam wafer cookie bar heart star",
+  "cherry syrup sprinkles caramelSauce cookie marsh berry wafer",
+  "cutKiwi gold berry cutOrange blue melon sprinkles",
+  "cherry syrup sprinkles caramelSauce jam cookie bar marsh berry gold wafer cream chocolate heart star",
+];
+const customPour =
+  "berry gold blue banana melon pineapple cherry cutKiwi cutOrange pearl jelly ice black goldBoba rainbowBoba heartJelly star marsh brown strawberry matcha taro chocolate mango cookies blueberry watermelon rainbow vanilla";
+function matched() {
+  if (k === 0) {
+    if (stage === "pour") return s.r === 11 ? customPour : teaMenus[s.r][0];
+    if (stage === "stir" && s.r !== 11) return teaMenus[s.r][1];
+  }
+  if (k === 1 && s.r !== 11) {
+    if (stage === "roll") return s.shape;
+    if (stage === "sauce")
+      return s.r === 10 ? "bbq" : s.r === 6 ? "white shred" : "red shred";
+    if (stage === "toppings") return pizzaMenus[s.r];
+  }
+  if (k === 2 && s.r !== 11) {
+    let main = cakeMenus[s.r].split(" ")[0];
+    if (stage === "mix") return "flour egg milk butter sugar mixer";
+    if (stage === "layers") return "sponge cream " + main;
+    if (stage === "mold") return s.shape;
+    if (stage === "icing") return s.icing + " tip1 tip2 tip3 tip4 tip5 tip6";
+    if (stage === "decorate") return cakeMenus[s.r];
+  }
+  if (k === 3) {
+    if (stage === "vessel" && s.r === 3) return "glass kitty bunny";
+    if (stage === "vessel" && s.r === 0)
+      return "cone blueCone chocCone pinkCone";
+    if (stage === "dispense" || stage === "flavor")
+      return s.r === 2
+        ? "berry gold blue melon banana cutOrange cutKiwi pineapple stick"
+        : "berry vanilla bar gold taro cookie mint blue banana melon rainbow caramel matcha coco bear unicorn";
+    if (stage === "finish") return iceMenus[s.r];
+  }
+}
+Object.assign(colorMap, {
+  cutKiwi: 2,
+  cutOrange: 5,
+  pineapple: 5,
+  cookie: 6,
+  bear: 1,
+});
 const prefs = {
+  easy: true,
   music: 0.135,
   volume: 0.9,
   voice: false,
   lang: "en",
-  mic: false,
-  motion: false,
+  mic: true,
+  motion: true,
   buzz: true,
   reduce: false,
   quality: 3,
@@ -372,6 +507,13 @@ const prefs = {
 let album = [];
 try {
   Object.assign(prefs, JSON.parse(localStorage.mimiSettings || "{}"));
+  // Earlier builds stored false even when the user never configured either switch.
+  if (prefs.deviceDefaults !== 2) {
+    prefs.deviceDefaults = 2;
+    prefs.mic = true;
+    prefs.motion = true;
+    save();
+  }
   album = JSON.parse(localStorage.mimiShelf || "[]");
 } catch {}
 function save() {
@@ -451,7 +593,7 @@ function button(name, fn, picture = name, cls = "bubble", parent = app) {
   return b;
 }
 function chirp(freq = 480, d = 0.16, ratio = 1.4, delay = 0, type = "sine") {
-  if (!audio || muted || voices > 7) return;
+  if (!audio || mic || muted || !prefs.volume || voices > 7) return;
   let o = audio.createOscillator(),
     v = audio.createGain(),
     t = audio.currentTime + delay;
@@ -462,7 +604,7 @@ function chirp(freq = 480, d = 0.16, ratio = 1.4, delay = 0, type = "sine") {
   v.gain.linearRampToValueAtTime(0.055 * prefs.volume, t + 0.012);
   v.gain.exponentialRampToValueAtTime(0.0001, t + d);
   o.connect(v);
-  v.connect(audio.destination);
+  v.connect(mixBus);
   o.start(t);
   o.stop(t + d);
   voices++;
@@ -472,7 +614,7 @@ function chirp(freq = 480, d = 0.16, ratio = 1.4, delay = 0, type = "sine") {
   };
 }
 function say(n = 0) {
-  if (muted) return;
+  if (muted || mic) return;
   chirp(570, 0.26, 1.6);
   chirp(850, 0.19, 0.86, 0.18);
   if (!prefs.voice || !window.speechSynthesis) return;
@@ -494,134 +636,279 @@ function say(n = 0) {
 function vibe() {
   if (prefs.buzz && !muted) navigator.vibrate?.(12);
 }
+let requesting = false,
+  sensorPending = false,
+  motionGranted = false,
+  sensorTimer,
+  lastOrientation = -5000,
+  lastSignal = -5000,
+  neutral,
+  lean = 0,
+  tippingSince = null;
+function micStatus(status) {
+  let b = app.querySelector('[aria-label="Blow"]');
+  if (!b) return;
+  b.dataset.state = status;
+  b.setAttribute("aria-pressed", String(status === "live"));
+  b.title =
+    status === "live"
+      ? "Listening • tap to stop"
+      : status === "waiting"
+        ? "Allow microphone"
+        : "Tap to enable microphone";
+}
 function stopMic() {
-  app.querySelector("[aria-label=Blow]")?.removeAttribute("aria-pressed");
   streamId++;
-  mic?.getTracks().forEach((t) => t.stop());
+  requesting = false;
+  const stream = mic;
+  mic = null;
   analysisNode?.disconnect();
-  mic = analysisNode = meter = null;
+  analysisNode = meter = null;
   wind = 0;
+  stream?.getTracks().forEach((t) => t.stop());
+  micStatus("off");
+  if (stream) {
+    try {
+      if (navigator.audioSession) navigator.audioSession.type = "playback";
+    } catch {}
+  }
   syncTheme();
 }
 function resetSensors() {
-  target = tilt = 0;
+  target = tilt = lean = 0;
   drinking = false;
+  tippingSince = null;
+  neutral = null;
   stopMic();
 }
 window.onblur = () => {
   release();
-  resetSensors();
+  // Some browsers blur the window while showing the permission sheet.
+  if (!requesting) resetSensors();
 };
 document.onvisibilitychange = () => {
   release();
   last = 0;
   if (document.hidden) {
     resetSensors();
-    audio?.suspend();
+    audio?.suspend().catch(() => {});
     window.speechSynthesis?.cancel();
-  } else if (!muted) syncTheme();
+  } else if (!muted && audio) unlockMusic();
 };
-async function motion() {
+function motionStatus(state) {
+  let b = app.querySelector('[aria-label="Enable tilt"]');
+  if (!b) return;
+  b.dataset.state = state;
+  b.setAttribute("aria-pressed", String(state === "live"));
+}
+function checkSensor() {
+  clearTimeout(sensorTimer);
+  sensorTimer = setTimeout(() => {
+    if (
+      screen === "play" &&
+      k === 0 &&
+      stage === "drink" &&
+      prefs.motion &&
+      performance.now() - lastSignal > 2300
+    ) {
+      motionStatus("off");
+      tip("No tilt signal • Tap the phone or paw");
+    }
+  }, 2600);
+}
+async function motion(manual = true) {
+  if (sensorPending || (!manual && !prefs.motion)) return;
+  const sources = [
+    window.DeviceOrientationEvent,
+    window.DeviceMotionEvent,
+  ].filter(Boolean);
+  sensorPending = true;
   try {
-    for (let C of [window.DeviceOrientationEvent, window.DeviceMotionEvent])
-      if (C?.requestPermission && (await C.requestPermission()) !== "granted")
-        throw Error();
-    if (!window.DeviceOrientationEvent) throw Error();
+    if (!window.isSecureContext || !sources.length) throw Error();
+    // Request in the same tap, before any asynchronous work drops activation.
+    if (!motionGranted) {
+      const asks = sources.filter(
+        (C) => typeof C.requestPermission === "function",
+      );
+      if (asks.length) {
+        const results = await Promise.allSettled(
+          asks.map((C) => C.requestPermission()),
+        );
+        if (
+          !results.some(
+            (x) => x.status === "fulfilled" && x.value === "granted",
+          )
+        )
+          throw Error();
+      }
+      motionGranted = true;
+    }
     prefs.motion = true;
     save();
-    tip("Tilt gently or tap the paw");
+    if (manual) {
+      neutral = null;
+      tip("Hold upright, then tilt to sip");
+    }
+    checkSensor();
   } catch {
-    tip("Tap the paw to sip");
+    motionStatus("off");
+    if (manual || stage === "drink")
+      tip(
+        window.isSecureContext
+          ? "Allow motion or tap the paw"
+          : "Tilt needs HTTPS",
+      );
+  } finally {
+    sensorPending = false;
   }
 }
-window.addEventListener("deviceorientation", (e) => {
+function sense(x, y, z) {
   if (
     !prefs.motion ||
     document.hidden ||
     k !== 0 ||
     screen !== "play" ||
-    e.beta == null
+    stage === "done"
   )
     return;
-  let side = wide.matches ? e.beta : e.gamma,
-    angle = wide.matches ? e.gamma : e.beta;
-  target = clamp((Number(side) || 0) / 57, -1, 1);
-  if (stage === "drink") {
-    if (Math.abs(angle) > 47 && Math.abs(angle) < 132) s.raised = true;
-    drinking =
-      !!s.raised &&
-      (Math.abs(angle) < 30 || Math.abs(angle) > 145 || Math.abs(side) > 58);
+  const len = hypot(x, y, z);
+  if (!(len > 0.1)) return;
+  x /= len;
+  y /= len;
+  z /= len;
+  let angle = window.screen?.orientation?.angle ?? window.orientation ?? 0;
+  let sideways = angle === 90 ? -y : angle === 270 || angle === -90 ? y : x;
+  lastSignal = performance.now();
+  const horizontal = angle === 90 || angle === 270 || angle === -90;
+  const upright = Math.abs(horizontal ? x : y);
+  if (
+    !neutral ||
+    (!drinking && upright > Math.abs(neutral[horizontal ? 0 : 1]) + 0.06)
+  )
+    neutral = [x, y, z];
+  let dot = x * neutral[0] + y * neutral[1] + z * neutral[2];
+  let degrees = (Math.acos(clamp(dot, -1, 1)) * 180) / pi;
+  lean = clamp(degrees / 65, 0, 1);
+  target = clamp(
+    Math.abs(sideways) * 1.35 > lean * 0.78 ? sideways * 1.35 : lean * 0.78,
+    -1,
+    1,
+  );
+  if (stage !== "drink") return;
+  motionStatus("live");
+  if (degrees > 33 || Math.abs(sideways) > 0.7) {
+    tippingSince ??= time;
+  } else if (degrees < 22 && Math.abs(sideways) < 0.54) {
+    tippingSince = null;
+    drinking = false;
   }
+}
+window.addEventListener("deviceorientation", (e) => {
+  if (!Number.isFinite(e.beta) || !Number.isFinite(e.gamma)) return;
+  let b = (e.beta * pi) / 180,
+    a = (e.gamma * pi) / 180;
+  if (k === 0 && screen === "play" && prefs.motion)
+    lastOrientation = performance.now();
+  sense(sin(a) * cos(b), sin(b), cos(a) * cos(b));
 });
 window.addEventListener("devicemotion", (e) => {
+  if (!prefs.motion || screen !== "play" || k || document.hidden) return;
+  let v = e.accelerationIncludingGravity;
   if (
-    !prefs.motion ||
-    screen !== "play" ||
-    k ||
-    document.hidden ||
-    time - lastShake < 650
+    v &&
+    performance.now() - lastOrientation > 600 &&
+    [v.x, v.y, v.z].every(Number.isFinite)
   )
-    return;
+    sense(v.x, v.y, v.z);
   let a = e.acceleration;
-  if (a && hypot(a.x, a.y, a.z) > 10) {
+  if (
+    stage === "stir" &&
+    time - lastShake > 650 &&
+    a &&
+    hypot(a.x, a.y, a.z) > 10
+  ) {
     lastShake = time;
     stir();
   }
 });
 async function listen() {
-  if (muted) {
-    tip("Tap the paw or turn sound on");
+  if (!prefs.mic || !["cool", "blow"].includes(stage) || screen !== "play")
     return;
-  }
-  if (!prefs.mic) {
-    tip("Tap the paw • Mic is off in parent settings");
-    return;
-  }
-  if (mic) {
+  if (mic || requesting) {
     stopMic();
     return;
   }
   let id = ++streamId;
   try {
-    audio ??= new AudioContext();
-    await audio.resume();
-    let str = await navigator.mediaDevices.getUserMedia({
-      audio: { echoCancellation: true, noiseSuppression: false },
+    if (
+      !window.isSecureContext ||
+      !navigator.mediaDevices?.getUserMedia ||
+      !audioReady()
+    )
+      throw Error();
+    requesting = true;
+    micStatus("waiting");
+    const str = await navigator.mediaDevices.getUserMedia({
+      audio: {
+        echoCancellation: true,
+        noiseSuppression: false,
+        autoGainControl: false,
+      },
       video: false,
     });
     if (id !== streamId || document.hidden) {
       str.getTracks().forEach((t) => t.stop());
       return;
     }
+    requesting = false;
     mic = str;
+    str.getAudioTracks()[0].onended = () => {
+      if (mic === str) stopMic();
+    };
+    audioReady();
+    window.speechSynthesis?.cancel();
     analysisNode = audio.createAnalyser();
     analysisNode.fftSize = 1024;
     meter = new Uint8Array(1024);
+    // Deliberately no destination connection for the microphone.
     audio.createMediaStreamSource(str).connect(analysisNode);
     syncTheme();
     s.listening = time;
     s.breath = 0;
-    app
-      .querySelector('[aria-label="Blow"]')
-      ?.setAttribute("aria-pressed", "true");
+    s.noise = 0.012;
+    micStatus("live");
   } catch {
+    if (id !== streamId) return;
     stopMic();
-    tip("Tap the paw instead");
+    tip(
+      window.isSecureContext
+        ? "Allow the mic or tap the paw"
+        : "Microphone needs HTTPS",
+    );
   }
 }
 function breath(dt) {
   if (!mic) return;
   analysisNode.getByteTimeDomainData(meter);
   let sum = 0;
-  for (let b of meter) sum += (b - 128) ** 2;
-  wind = clamp(Math.sqrt(sum / meter.length) / 15, 0, 1);
-  s.breath = clamp(s.breath + (wind > 0.28 ? dt : -dt * 0.6), 0, 410);
-  if (s.breath >= 400) {
+  for (let b of meter) sum += ((b - 128) / 128) ** 2;
+  const rms = Math.sqrt(sum / meter.length),
+    age = time - s.listening;
+  if (age < 280) {
+    s.noise = Math.min(0.045, 0.8 * s.noise + 0.2 * rms);
+    return;
+  }
+  let threshold = clamp(s.noise * 2.65, 0.031, 0.115);
+  if (rms < threshold * 0.8) s.noise = 0.965 * s.noise + 0.035 * rms;
+  wind = 0.58 * wind + 0.42 * clamp(rms / threshold, 0, 1);
+  s.breath = clamp(s.breath + (rms > threshold ? dt : -dt * 0.92), 0, 355);
+  const b = app.querySelector('[aria-label="Blow"]');
+  if (b) b.style.setProperty("--wind", wind.toFixed(2));
+  if (s.breath >= 350) {
     stopMic();
     action("paw");
-  } else if (time - s.listening > 12000) {
+  } else if (age > 18000) {
     stopMic();
-    app.querySelector('[aria-label="Blow"]')?.removeAttribute("aria-pressed");
   }
 }
 function reset(cls) {
@@ -645,13 +932,14 @@ function topControls(home = menu) {
         localStorage.quiet = +muted;
       } catch {}
       if (muted) {
-        stopMic();
-        audio?.suspend();
+        syncTheme();
+        if (!mic) audio?.suspend().catch(() => {});
         window.speechSynthesis?.cancel();
       } else {
         unlockMusic();
         sound();
       }
+      if (["cool", "blow"].includes(stage)) controls();
       m.innerHTML = icon(muted ? "Muted" : "Sound");
       m.setAttribute("aria-label", muted ? "Muted" : "Sound");
     },
@@ -712,7 +1000,9 @@ function longPress(b, fn) {
   }
   b.onpointerdown = (e) => {
     b.setPointerCapture(e.pointerId);
-    timer = setTimeout(fn, 1200);
+    timer = setTimeout(() => {
+      if (b.isConnected && !document.hidden) fn();
+    }, 1200);
   };
   b.onlostpointercapture = b.onpointercancel = b.onpointerup = end;
   b.onkeydown = (e) => {
@@ -782,6 +1072,7 @@ function resume(i) {
   k = i;
   s = saved[i];
   stage = s.stage;
+  if (i === 0 && prefs.motion) motion(false);
   page = 0;
   let delta = time - (s.paused ?? time);
   for (let key of [
@@ -795,6 +1086,7 @@ function resume(i) {
     "bite",
     "out",
     "react",
+    "cutAt",
   ])
     if (s[key]) s[key] += delta;
   if (s.lift) s.lift.t += delta;
@@ -802,13 +1094,24 @@ function resume(i) {
   s.pours = s.pours.map((t) => t + delta);
   partyMode = s.party;
   show();
+  if (stage === "blow" && prefs.mic && !s.advance) listen();
 }
 function start(i, r = 0, special = "") {
   k = i;
   choice = r;
   let route = special || flows[i];
   if (i === 3 && r === 2) route = "flavor vessel dispense freeze finish eat";
+  // The longer recipes remain available in parent settings.
+  const easy = !special && prefs.easy;
+  if (easy)
+    route = [
+      "pour stir drink",
+      "roll toppings oven cut eat",
+      "mix oven decorate blow cut eat",
+      r === 2 ? "dispense freeze finish eat" : "dispense finish eat",
+    ][i];
   s = {
+    easy,
     route: list(route),
     index: 0,
     r,
@@ -865,8 +1168,11 @@ function start(i, r = 0, special = "") {
     bubbles: [],
     tint: 0,
   };
+  if (i === 0 && prefs.motion) motion(false);
   if (i < 4) saved[i] = s;
   if (i === 3) s.flavor = 1;
+  if (i === 3 && r === 2) s.vessel = "pop";
+  if (i === 3 && r === 3) s.vessel = "glass";
   if (i === 1 && r === 10) s.sauce = "bbq";
   if (i === 1 && r === 6) s.sauce = "shred";
   enter(s.stage);
@@ -877,7 +1183,12 @@ function next() {
 }
 function enter(n) {
   release();
+  const baseline =
+    k === 0 && n === "drink" && performance.now() - lastSignal < 2000
+      ? neutral
+      : null;
   resetSensors();
+  neutral = baseline;
   page = 0;
   stage = s.stage = n;
   if (s.route.includes(n)) s.index = s.route.indexOf(n);
@@ -888,11 +1199,27 @@ function enter(n) {
   s.changed = time;
   s.react = time;
   s.tool = null;
+  if (n === "pour") {
+    const fruit = matched()?.split(" ")[0];
+    if (fruitCuts[fruit]) art(fruitCuts[fruit]);
+    art("knife");
+  }
   if (n === "toppings") {
-    let a = list(presets[s.r]);
+    let a = list(
+      s.r === 10 ? "chicken onion" : s.r === 6 ? "shred" : presets[s.r],
+    );
     if (a[0]) for (let j = 0; j < 6; j++) place(a[j % a.length]);
   }
-  if (n === "oven" || n === "freeze") s.progress = 0;
+  if (n === "oven" || n === "freeze") {
+    s.progress = 0;
+    if (s.easy) s.steps = 1;
+  }
+  if (s.easy && n === "decorate") s.layers = 2;
+  if (s.easy && n === "stir") stir();
+  if (n === "finish") s.offset = 0;
+  s.touches = 0;
+  s.pending = null;
+
   if (n === "decorate") {
     let a = [
       "berry",
@@ -914,10 +1241,12 @@ function enter(n) {
     }
   }
   if (n === "drink") {
+    if (prefs.motion) checkSensor();
+
     s.phase = 1;
     s.queue = [];
     s.pours = [];
-    s.parts = s.parts.filter((b) => b.y > 256);
+    for (let b of s.parts) b.y = max(b.y, 256 + b.r);
     s.level = max(210, s.level);
     s.original = s.level;
     s.raised = false;
@@ -938,6 +1267,7 @@ function enter(n) {
   if (n === "blow" && s.party) birthday();
   if (n === "finish" && !s.scoops.length) addScoop();
   show();
+  if (n === "blow" && prefs.mic) listen();
   if (["drink", "blow", "eat"].includes(n) && !s.stored) capture();
 }
 function birthday() {
@@ -993,11 +1323,30 @@ function parents() {
   };
   line("Music " + (musicOn ? "✓" : "○"), () => {
     musicOn = !musicOn;
+    if (musicOn) {
+      muted = false;
+      if (!prefs.music) prefs.music = 0.135;
+      save();
+      try {
+        localStorage.quiet = "0";
+      } catch {}
+    }
     try {
       localStorage.music = +musicOn;
     } catch {}
     unlockMusic();
     syncTheme();
+    parents();
+  });
+  line("Test sound ♪", () => {
+    muted = false;
+    if (!prefs.volume) prefs.volume = 0.9;
+    try {
+      localStorage.quiet = "0";
+    } catch {}
+    save();
+    unlockMusic();
+    sound(2);
     parents();
   });
   for (let [n, key, m] of [
@@ -1020,6 +1369,7 @@ function parents() {
     v.onchange = () => sound();
   }
   for (let [name, key] of [
+    ["Easy play • ages 3+", "easy"],
     ["Local voice", "voice"],
     ["Microphone • blow only", "mic"],
     ["Tilt & shake", "motion"],
@@ -1053,7 +1403,7 @@ function parents() {
   });
   let about = el("small", "", panel);
   about.textContent =
-    "Microphone runs locally only after tapping the mic. No recordings. Use gentle tilts with both hands. A paw tap works instead. Voice uses installed local voices when available.";
+    "Easy play shortens new recipes. Turn it off for all steps. Tilt and microphone start enabled. The mic listens locally at the candles for up to 18 seconds and stops when you leave. No recordings. Use gentle tilts or tap the paw. Voice requires an installed local voice.";
 }
 function saveShelf() {
   try {
@@ -1067,7 +1417,21 @@ function saveShelf() {
 }
 function capture() {
   let state = s;
-  requestAnimationFrame(() => {
+  // Wait for the ingredients to land before taking the album photo.
+  const scene = stage;
+  const captureReady = () => {
+    if (s !== state || screen !== "play" || state.stored || stage !== scene)
+      return;
+    if (
+      !low.matches &&
+      time - s.started < 485 &&
+      !s.bites &&
+      !s.lift &&
+      !s.advance
+    ) {
+      requestAnimationFrame(captureReady);
+      return;
+    }
     if (s !== state || screen !== "play" || state.stored) return;
     draw();
     let a = document.createElement("canvas");
@@ -1113,7 +1477,8 @@ function capture() {
     album.length = min(24, album.length);
     s.stored = true;
     saveShelf();
-  });
+  };
+  requestAnimationFrame(captureReady);
 }
 function shelf(p = 0) {
   reset("choose");
@@ -1146,6 +1511,21 @@ function shelf(p = 0) {
     button("Next", () => shelf(p + 1), "Next", "bubble", nav);
 }
 function menuItems() {
+  const match = matched();
+  if (match) return list(match);
+  if (s.easy && s.r !== 11) {
+    const trio = {
+      pour: "pearl jelly ice",
+      stir: "cream rainbow heart",
+      roll: "round heart kitty",
+      toppings: "pepperoni mushroom basil",
+      mix: "flour egg milk",
+      decorate: "berry sprinkles cream",
+      dispense: s.r === 2 ? "berry gold blue" : "berry vanilla bar",
+      finish: "cherry syrup sprinkles",
+    };
+    if (trio[stage]) return list(trio[stage]);
+  }
   if (stage === "mix")
     return k === 1
       ? list("flour water yeast whisk")
@@ -1210,6 +1590,18 @@ function show() {
   surface.innerHTML = "";
   bind(surface, "surface");
   topControls(k === 4 ? extrasMenu : menu);
+  if (k < 4 && stage !== "done") {
+    let swap = button(
+      "Choose recipe",
+      () => {
+        s.paused = time;
+        select(k);
+      },
+      recipes[k][s.r],
+      "bubble recipe",
+    );
+    swap.title = labels[k][s.r];
+  }
   if (stage === "pour") {
     for (let i of [0, 1]) {
       let b = button(i ? "Tea" : "Pearls", () => {}, "tap", "tap");
@@ -1231,25 +1623,41 @@ function controls() {
     if (!fn) bind(b, n);
     return b;
   }
+  if (s.easy) dock.classList.add("easy");
   if (stage === "done") {
     ctrl("Replay", "Replay", "green", () => start(k, s.r));
     ctrl("Back home", "Home", "", menu);
+    if (s.easy) return;
     ctrl("Recipes", "gift", "cream", () => select(k));
     ctrl("Wash", "sink", "blue", () => start(4, 0, "wash"));
     return;
   }
   if (stage === "drink" || stage === "eat") {
-    if (!k) ctrl("Enable tilt", "Tilt", "blue", motion);
-    ctrl("Taste", k === 1 ? "pizza" : k === 2 ? "fork" : "paw");
+    if (!k && prefs.motion) {
+      ctrl("Enable tilt", "Tilt", "blue", () => motion(true));
+      motionStatus(performance.now() - lastSignal < 2200 ? "live" : "off");
+    }
+    ctrl("Taste", k === 1 ? "pizza" : k === 2 ? "fork" : "paw", "pink primary");
     ctrl("Feed Mimi", "cat", "cream");
     return;
   }
   if (["blow", "cool"].includes(stage)) {
-    ctrl("Blow", "mic", "", listen);
-    ctrl("paw", stage === "cool" ? "fan" : "paw");
+    if (prefs.mic) {
+      ctrl("Blow", "mic", "", listen);
+      micStatus(mic ? "live" : requesting ? "waiting" : "off");
+    }
+    ctrl("paw", stage === "cool" ? "fan" : "paw", "green primary");
+    return;
+  }
+  if (s.easy && stage === "cut") {
+    ctrl("Slice now", k === 1 ? "cutter" : "knife", "green primary");
     return;
   }
   if (stage === "oven" || stage === "freeze") {
+    if (s.easy) {
+      if (s.steps === 1) ctrl("Operate", "paw", "green primary");
+      return;
+    }
     ctrl(
       "Operate",
       stage === "freeze"
@@ -1299,18 +1707,22 @@ function controls() {
         sound();
         controls();
       }
-      for (let d of [-1, 1])
-        ctrl(
-          d < 0 ? "Previous" : "Next",
-          d < 0 ? "Back" : "Next",
-          "",
-          () => cycle(d),
-          nav,
-        );
+      if (s.easy) {
+        nav.classList.add("more");
+        ctrl("More ingredients", "More", "cream", () => cycle(1), nav);
+      } else
+        for (let d of [-1, 1])
+          ctrl(
+            d < 0 ? "Previous" : "Next",
+            d < 0 ? "Back" : "Next",
+            "",
+            () => cycle(d),
+            nav,
+          );
       swipe(tray, cycle);
     }
   }
-  ctrl("Finish", stage === "toppings" ? "Next" : "Finish", "green", finish);
+  ctrl("Finish", "Finish", "green primary", finish);
 }
 function pos(e) {
   let r = c.getBoundingClientRect(),
@@ -1341,7 +1753,9 @@ function bind(b, n) {
       n = ["berry", "vanilla", "bar"][clamp(Math.floor(p[0] / 130), 0, 2)];
     hold = { id: e.pointerId, n, start: p, p, next: time + 410 };
     if (stage === "toppings" && n === "surface")
-      hold.part = s.parts.findLast((x) => hypot(x.x - p[0], x.y - p[1]) < 44);
+      hold.part = [...s.parts]
+        .reverse()
+        .find((x) => hypot(x.x - p[0], x.y - p[1]) < 44);
     if (
       ["pour", "dispense"].includes(stage) ||
       (n === "Taste" && stage === "drink")
@@ -1366,7 +1780,8 @@ function bind(b, n) {
       return;
     }
     if (
-      ((n === "cream" && stage === "decorate") ||
+      (((n === "cream" || (n === "surface" && s.selected === "cream")) &&
+        stage === "decorate") ||
         stage === "icing" ||
         stage === "sauce") &&
       p[1] < 590
@@ -1374,6 +1789,8 @@ function bind(b, n) {
       let a = h.prev || p,
         m = min(36, Math.ceil(hypot(p[0] - a[0], p[1] - a[1]) / 7) || 1);
       if (stage === "icing" && n !== "surface" && n !== "cream") chooseIcing(n);
+      if (stage === "sauce" && n !== "surface") s.sauce = n;
+      s.touches++;
       for (let j = 1; j <= m; j++) {
         let q = a.map((v, i) => v + ((p[i] - v) * j) / m);
         if (stage === "sauce") s.strokes.push(clipped(q, 1));
@@ -1414,7 +1831,10 @@ function bind(b, n) {
   };
 }
 window.onresize = () => {
-  if (screen === "play") show();
+  if (screen === "play") {
+    show();
+    if (stage === "drink") checkSensor();
+  }
 };
 function clipped(p, i = k) {
   let w = i === 1 ? 156 : i === 2 ? 153 : 98,
@@ -1433,6 +1853,8 @@ function clipped(p, i = k) {
   return { x: 195 + px, y: Y + py };
 }
 function place(n, p, ribbon = false) {
+  if (k === 1 && n === "pineapple") n = "cutPine";
+  if (k === 3 && fruitCuts[n]) n = fruitCuts[n];
   let a = s.seq++ * 2.4,
     r = 0.45 + (0.5 * ((s.seq * 7) % 11)) / 11;
   let q = p || [
@@ -1466,8 +1888,15 @@ function stir() {
   sound(1);
 }
 function addScoop() {
-  if (s.scoops.length >= (s.r === 0 ? 9 : s.r === 1 ? 5 : 6)) return;
-  s.scoops.push({ f: s.flavor, t: time, x: s.offset || 0 });
+  if (s.scoops.length >= (s.r === 0 ? 9 : s.r === 1 ? 5 : 6)) s.scoops.pop();
+  s.scoops.push({
+    f: s.flavor,
+    name:
+      fruitCuts[s.selected] ||
+      { 1: "cutBerry", 7: "cutBlue", 5: "cutMango" }[s.flavor],
+    t: time,
+    x: s.offset || 0,
+  });
   s.react = time;
 }
 function chooseIcing(n) {
@@ -1475,6 +1904,41 @@ function chooseIcing(n) {
   else s.icing = n;
 }
 function liquid(n) {
+  if (
+    n === "pearl" &&
+    s.r !== 11 &&
+    !teaMenus[s.r][0].split(" ").includes("pearl")
+  ) {
+    n =
+      teaMenus[s.r][0]
+        .split(" ")
+        .find((x) =>
+          ["black", "goldBoba", "rainbowBoba", "jelly"].includes(x),
+        ) || "pearl";
+  }
+  if (fruitCuts[n]) {
+    const name = fruitCuts[n];
+    art(name);
+    s.cutAt = time;
+    s.cutting = n;
+    let count = 3,
+      limit = s.cup === "mini" ? 33 : 48;
+    // Leave space for new fruit even after holding the pearl dispenser.
+    while (s.parts.length + s.queue.length > limit - count) {
+      if (s.parts.length) s.parts.shift();
+      else s.queue.shift();
+    }
+    for (let j = 0; j < count; j++)
+      s.queue.push({
+        name,
+        j: 3,
+        lane: j - 1,
+        t: time + (low.matches ? 0 : 325 + 110 * j),
+      });
+    chirp(670, 0.13, 0.43);
+    chirp(500, 0.16, 1.4, 0.24);
+    return;
+  }
   if (
     n === "tea" ||
     n === "surface" ||
@@ -1488,7 +1952,12 @@ function liquid(n) {
     }
     return;
   }
-  let j = n === "ice" ? 2 : n === "jelly" ? 1 : 0;
+  let j =
+    n === "ice"
+      ? 2
+      : ["jelly", "cookie", "bar", "marsh", "heartJelly", "star"].includes(n)
+        ? 1
+        : 0;
   let limit = s.cup === "mini" ? 42 : j ? 52 : 69;
   for (
     let i = 0;
@@ -1502,6 +1971,19 @@ function liquid(n) {
   } else chirp(390, 0.16, 1.55);
 }
 function operate() {
+  if (s.easy) {
+    // The tray only goes in after the child taps or drags it.
+    if (s.steps === 1) {
+      s.steps = 2;
+      s.changed = time;
+      s.cooking = time + (low.matches ? 0 : 360);
+      s.busy = s.cooking + (low.matches ? 300 : 2200);
+      chirp(330, 0.31);
+      release();
+      controls();
+    } else if (s.steps === 4 && time - s.cooking > 400) s.busy = time;
+    return;
+  }
   if (s.busy > time) {
     if (s.steps === 4 && time - s.cooking > 300) {
       s.progress = 1;
@@ -1529,7 +2011,7 @@ function operate() {
   controls();
 }
 function finish() {
-  if (s.advance) return;
+  if (s.advance || time - s.started < 220) return;
   wake();
   unlockMusic();
   sound(2);
@@ -1547,8 +2029,10 @@ function finish() {
         let targetStage = ["stir", "toppings", "decorate", "finish"][k];
         s.index = s.route.indexOf(targetStage);
         enter(targetStage);
-        if (k === 1 || k === 2)
+        if (k === 1 || k === 2) {
           s.parts = JSON.parse(JSON.stringify(x.recipe.parts));
+          for (const part of s.parts) part.t = time - 500;
+        }
       }
     } else if (stage === "wash") {
       if (s.steps < 4) action("surface");
@@ -1569,9 +2053,20 @@ function finish() {
     s.busy = time + 720;
     return;
   }
-  if (stage === "stir") s.mix = 1;
+  if (stage === "stir") {
+    s.mix = 1;
+  }
   if (stage === "pour") {
-    s.level = max(140, s.level);
+    if (s.r !== 11) {
+      const main = teaMenus[s.r][0].split(" ")[0];
+      if (
+        fruitCuts[main] &&
+        ![...s.parts, ...s.queue].some((q) => q.name === fruitCuts[main])
+      )
+        liquid(main);
+    }
+    if (s.easy && !s.parts.length && !s.queue.length) liquid("pearl");
+    s.level = max(s.easy ? 225 : 140, s.level);
     s.pours = [];
     if (s.queue.length) {
       for (let b of s.queue) b.t = time;
@@ -1580,7 +2075,10 @@ function finish() {
     for (let b of s.parts) if (b.y < 267) b.y = 280 + random() * 50;
   }
   if (stage === "roll" || stage === "knead") s.size = 1;
-  if (stage === "dispense" && !s.scoops.length) addScoop();
+  if (stage === "dispense") {
+    const least = s.easy ? (s.r === 2 ? 4 : 3) : 1;
+    for (let j = s.scoops.length; j < least; j++) addScoop();
+  }
   if (stage === "dispense" && s.r === 2) s.stick = true;
   if (stage === "layers" && s.layers === 1) s.layers = 2;
   if (stage === "mold" && !s.filled) {
@@ -1605,7 +2103,14 @@ function action(n, p, drag = false) {
     operate();
     return;
   }
-  if (s.busy > time || s.lift || s.advance) return;
+  if (s.endAt || s.advance) return;
+  if (s.busy > time || s.lift) {
+    if ((stage === "eat" || stage === "drink") && !s.pending)
+      s.pending = { n, p, drag };
+    return;
+  }
+  s.touches++;
+  if (stage === "cut" && s.easy && k === 1) s.cuts = 1;
   if (n !== "surface") {
     s.selected = n;
     app
@@ -1617,9 +2122,10 @@ function action(n, p, drag = false) {
     return;
   }
   if (stage === "drink" || stage === "eat") {
-    let feed = n === "Feed Mimi" || (drag && p && p[1] < 280);
+    let feed = n === "Feed Mimi" || (p && p[1] < 280 && (drag || p[0] < 140));
     if (k === 1) {
       let q = p ? sector(p[0], p[1]) : 0;
+      if (s.eaten.length >= s.count) return;
       while (s.eaten.includes(q)) q = (q + 1) % s.count;
       s.lift = { n: q, t: time, feed };
       chirp();
@@ -1655,7 +2161,10 @@ function action(n, p, drag = false) {
       break;
     case "mix": {
       let a = menuItems();
-      if (tap) n = a.find((x) => !s.ingredients.includes(x)) || a.at(-1);
+      if (tap)
+        n =
+          a.find((x) => !s.ingredients.includes(x)) ||
+          (s.easy ? "mixer" : a.at(-1));
       if (s.mixed && tap) {
         next();
         break;
@@ -1778,6 +2287,8 @@ function bite(feed) {
   }
   if (feed) say(0);
   if (s.bites >= (k === 1 ? s.count : 3)) {
+    s.pending = null;
+    release();
     s.endAt = time + 540;
     s.busy = s.endAt;
   }
